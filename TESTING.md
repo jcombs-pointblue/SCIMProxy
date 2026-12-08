@@ -231,6 +231,33 @@ ldapdelete -H ldaps://HOST:636 -x -D "BIND_DN" -w "$PW" "ou=scim-test,BASE"  # r
   get-by-id (`entryUUID`), filter pushdown (`uid`), create (with derived `cn`),
   group create/membership, `active`↔`nsAccountLock` toggle, delete-disable, delete.
 
+### LDAP — `meta.*` and `emails` filter pushdown (1.1.0), validated live 2026-12-08
+
+All checks were read-only searches against existing entries; nothing was written.
+
+- **eDirectory 9.2.8** — the translator's output run directly (whole-second
+  `…Z` generalized time on `createTimestamp` / `modifyTimestamp`). For an entry
+  created at second W: `>=W`, `<=W` and `=W` match it; `gt W`
+  (`(&(>=W)(!(=W)))`) and `ge W+0.5s` (rounded up to `>=W+1`) don't; a wide and a
+  far-future range return the expected sets; `mail` equality is case-insensitive.
+- **Active Directory** (Windows Server lab domain) — the same filters in AD's `….0Z`
+  form on `whenCreated` / `whenChanged`, plus `mail` equality. Every filter was
+  accepted, and the exact-second cases (`>=`, `<=`, `=` include the entry; `gt`
+  excludes it) were confirmed with base-scope searches on that entry.
+- **389 Directory Server**, end to end through the 1.1.0 proxy (`389ds` flavor),
+  17/17 passed:
+  - `emails.value eq` (different case), `emails eq`,
+    `emails[type eq "work" and value eq …]` and `emails pr` match;
+    `emails[type eq "home"]` with no home mapping matches nothing.
+  - `meta.created` `ge` / `le` / `eq` at the stored second match and `gt` doesn't;
+    `ge W+0.5s` doesn't match and `le W+0.5s` does; a `-05:00` offset and a bare
+    date both resolve correctly.
+  - `meta.lastModified` before and after tomorrow behaves correctly.
+  - `meta.created ge "yesterday"` returns `400 invalidFilter`, which shows the
+    `meta.*` filters went through the LDAP translator, not the in-memory fallback.
+    With only 6 users in this lab, the run confirms that the `emails` results are
+    correct but doesn't prove that filter ran in the directory.
+
 Watch on a real AD: the default user filter includes `objectCategory=person`
 (correct on AD; the in-memory test server omits it, so tests override the filter),
 and password writes require `ldaps://`.
